@@ -1,6 +1,6 @@
 """IssuePilot: memory-saving, citation-aware RAG over documentation, Issues and PRs.
 
-Uses existing hybrid_search_docs_v2.py (BGE-M3 + Qdrant BM25/RRF + BGE reranker)
+Uses existing hybrid_search_docs.py (BGE-M3 + Qdrant BM25/RRF + BGE reranker)
 and a local Ollama model to answer questions or explain GitHub Issues.
 
 Examples (PowerShell):
@@ -505,7 +505,7 @@ def _retrieve_worker(stage="--_retrieve_worker") -> None:
     cfg = RAGSettings(**task["settings"])
     with contextlib.redirect_stdout(io.StringIO()):
         if stage == "--_candidate_worker":
-            from hybrid_search_docs_v2 import HybridDocumentSearcher
+            from hybrid_search_docs import HybridDocumentSearcher
             searcher = HybridDocumentSearcher(with_issues=True, collection=cfg.collection, qdrant_url=cfg.qdrant_url,
                                               holdout=cfg.holdout, load_reranker=False, repository=cfg.repository,
                                               issue_collection=cfg.issue_collection, solution_collection=cfg.solution_collection)
@@ -513,7 +513,7 @@ def _retrieve_worker(stage="--_retrieve_worker") -> None:
             output = {"points": [{"id": str(p.id), "payload": p.payload, "score": getattr(p, "score", None)}
                                  for p in points], "linked": linked}
         elif stage == "--_rank_worker":
-            from hybrid_search_docs_v2 import CandidateRanker
+            from hybrid_search_docs import CandidateRanker
             from types import SimpleNamespace
             candidates = task["candidates"]
             rows = []
@@ -647,7 +647,7 @@ class RAGPipeline:
         prediction = classify_issue(cfg, issue_title, issue_body)
         searcher = self.searcher
         if searcher is None:
-            from hybrid_search_docs_v2 import HybridDocumentSearcher
+            from hybrid_search_docs import HybridDocumentSearcher
             searcher = HybridDocumentSearcher(with_issues=True, collection=cfg.collection,
                                               qdrant_url=cfg.qdrant_url, holdout=cfg.holdout,
                                               repository=cfg.repository, issue_collection=cfg.issue_collection,

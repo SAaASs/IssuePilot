@@ -20,7 +20,7 @@ import json
 from pathlib import Path
 from statistics import mean
 
-from hybrid_search_docs_v2 import (
+from hybrid_search_docs import (
     HybridDocumentSearcher, apply_preferences, infer_query_preferences,
 )
 

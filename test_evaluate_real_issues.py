@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from qdrant_client import QdrantClient, models
 
 import evaluate_real_issues as ev
-from hybrid_search_docs_v2 import HybridDocumentSearcher, historical_filter
+from hybrid_search_docs import HybridDocumentSearcher, historical_filter
 from issue_solutions import RESOLVED, SOLUTIONS, solution_id
 
 

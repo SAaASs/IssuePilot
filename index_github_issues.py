@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 from github_issues import closing_pr, issue_pages, repository_name
 from issue_text import extract_body
 from issue_solutions import RESOLVED, SOLUTIONS, available_timestamp, solution_id, solution_sections
-from hybrid_search_docs_v2 import DENSE_MODEL, QDRANT_URL, SPARSE_MODEL, SPARSE_NAME
+from hybrid_search_docs import DENSE_MODEL, QDRANT_URL, SPARSE_MODEL, SPARSE_NAME
 
 
 COLLECTIONS = {"resolved": RESOLVED, "unconfirmed": "github_issues_unconfirmed"}

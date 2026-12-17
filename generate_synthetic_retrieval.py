@@ -537,7 +537,7 @@ def main() -> None:
                 args.ollama_url, args.model, SYSTEM_GENERATE,
                 doc_data, QUESTION_SCHEMA, args.timeout, args.retries, 0.25,
                 think=args.think, num_predict=args.num_predict,
-        json_mode=args.json_mode,
+                json_mode=args.json_mode,
             )
             reason = validate_generated(obj, doc["text"], existing_queries)
             if reason:

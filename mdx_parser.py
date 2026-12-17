@@ -16,7 +16,6 @@ import argparse
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
 
 IMPORT_RE = re.compile(
     r'^\s*import\s+([A-Za-z_$][\w$]*)\s+from\s+[\'\"](/snippets/[^\'\"]+\.mdx)[\'\"]\s*;?\s*$'

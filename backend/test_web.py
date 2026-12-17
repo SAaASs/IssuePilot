@@ -21,7 +21,7 @@ from qdrant_client import QdrantClient, models
 
 from . import api, db, jobs, worker
 from issue_solutions import solution_id
-from hybrid_search_docs_v2 import HybridDocumentSearcher
+from hybrid_search_docs import HybridDocumentSearcher
 from rag_pipeline import ask_ollama
 
 
@@ -96,6 +96,26 @@ class ServiceTests(unittest.TestCase):
                                    Mock(ok=True,status_code=200,json=lambda:{"truncated":True})]
         with self.assertRaisesRegex(RuntimeError,"дерево"):
             list(jobs.document_blobs(session,"https://api.github.com/repos/a/b","abc"))
+
+    def test_dense_demo_without_sparse_index(self):
+        import hybrid_search_docs_v2 as legacy
+        from rerank_docs import search_with_rerank
+        self.assertIs(legacy.HybridDocumentSearcher, HybridDocumentSearcher)
+        client = QdrantClient(":memory:")
+        self.addCleanup(client.close)
+        client.create_collection("docs", vectors_config=models.VectorParams(size=2, distance=models.Distance.COSINE))
+        client.upsert("docs", [models.PointStruct(id=1, vector=[1., 0.], payload={"text": "test"})])
+        with (patch("qdrant_client.QdrantClient", return_value=client),
+              patch("sentence_transformers.SentenceTransformer") as dense,
+              patch("fastembed.SparseTextEmbedding") as bm25):
+            dense.return_value.encode.return_value.tolist.return_value = [1., 0.]
+            search = HybridDocumentSearcher(collection="docs", dense_only=True, load_reranker=False)
+            self.assertEqual(search.retrieve("test", mode="dense")[0].id, 1)
+            search.rerank = Mock(return_value=[{"text": "test"}])
+            self.assertEqual(search_with_rerank("test", searcher=search)[0]["text"], "test")
+            bm25.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "BM25"):
+                HybridDocumentSearcher(collection="docs", load_reranker=False)
 
     def test_repo_scoped_search_and_direct_pr(self):
         client = QdrantClient(":memory:")

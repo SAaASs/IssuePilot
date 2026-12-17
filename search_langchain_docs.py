@@ -1,29 +1,11 @@
 """Search documents already indexed in Qdrant; does NOT re-index/upload."""
-import torch
-from sentence_transformers import SentenceTransformer
-from qdrant_client import QdrantClient
-
-QDRANT_URL = 'http://localhost:6333'
-COLLECTION = 'documentation'
-MODEL_NAME = 'BAAI/bge-m3'
+from hybrid_search_docs import HybridDocumentSearcher
 
 
 def main():
-    client = QdrantClient(url=QDRANT_URL)
-    model = SentenceTransformer(
-        MODEL_NAME,
-        device='cuda:0' if torch.cuda.is_available() else 'cpu'
-    )
-    model.max_seq_length = 512
-
-    query = 'How do I add conversation memory to a LangChain agent?'
-    query_vector = model.encode(query, normalize_embeddings=True).tolist()
-    result = client.query_points(
-        collection_name=COLLECTION,
-        query=query_vector,
-        limit=10,
-        with_payload=True
-    )
+    searcher = HybridDocumentSearcher(dense_only=True, load_reranker=False)
+    query = "How do I add conversation memory to a LangChain agent?"
+    result = searcher.retrieve(query, mode="dense", limit=10)
     for position, point in enumerate(result.points, 1):
         payload = point.payload or {}
         print(f'\n{position}. Similarity: {point.score:.3f}')

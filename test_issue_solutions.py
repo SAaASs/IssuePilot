@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 from qdrant_client import QdrantClient, models
 
-from hybrid_search_docs_v2 import HybridDocumentSearcher
+from hybrid_search_docs import HybridDocumentSearcher
 from index_github_issues import sync
 from issue_solutions import RESOLVED, SOLUTIONS, solution_id, solution_sections
 from rag_pipeline import RAGPipeline, RAGSettings, format_context, render_markdown, select_sources

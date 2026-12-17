@@ -1,4 +1,4 @@
-"""Evaluate synthetic retrieval questions using the EXISTING hybrid_search_docs_v2.py.
+"""Evaluate synthetic retrieval questions using the EXISTING hybrid_search_docs.py.
 
 Example:
   python evaluate_synthetic_retrieval.py --out synthetic_eval
@@ -20,7 +20,7 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import mean
 
-from hybrid_search_docs_v2 import (
+from hybrid_search_docs import (
     HybridDocumentSearcher,
     apply_preferences,
     infer_query_preferences,

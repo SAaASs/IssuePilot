@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 from rag_pipeline import (
     RAGPipeline, RAGSettings, ask_ollama, build_retrieval_query,
-    extract_citations, fetch_github_issue, format_context, select_sources,
+    extract_citations, fetch_github_issue, select_sources,
 )
 
 
