@@ -1,4 +1,4 @@
-"""Historical RAG evaluation. See README_real_issues.md for scoring and review formats."""
+"""Historical RAG evaluation. See docs/real_issues.md for scoring and review formats."""
 
 import argparse
 import csv
