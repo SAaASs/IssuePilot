@@ -48,13 +48,21 @@ def run_phase(conn, task, phase):
     with tempfile.TemporaryDirectory(prefix="issuepilot-") as directory:
         output = Path(directory)/"result.json"
         with (Path(directory)/"phase.log").open("w+b") as trace:
+            flags = 0
+            if os.name == "nt":
+                # The venv launcher can spawn Python before it reads our stdin gate.
+                # Assign it to the kill-on-close job before its first instruction.
+                from win32con import CREATE_SUSPENDED
+                flags = CREATE_SUSPENDED
             proc = subprocess.Popen([sys.executable,"-m","backend.jobs",str(task["id"]),phase,str(output)],
+                    creationflags=flags,
                     stdin=subprocess.PIPE,stdout=trace,stderr=trace,start_new_session=os.name!="nt",
                     env={**os.environ,"PYTHONIOENCODING":"utf-8"})
             job = None
             try:
                 if os.name=="nt":
                     job = contain_windows(proc)
+                    psutil.Process(proc.pid).resume()
                 conn.execute("UPDATE tasks SET stage=%s,progress=%s,pid=%s,birth=%s,host=%s,updated_at=now() WHERE id=%s",
                              (*labels[phase],proc.pid,psutil.Process(proc.pid).create_time(),socket.gethostname(),task["id"]))
                 proc.stdin.write(b"start\n")
