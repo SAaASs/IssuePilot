@@ -7,8 +7,6 @@ import {
   ArrowUpRight,
   BookOpen,
   Boxes,
-  Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleDot,
@@ -27,14 +25,13 @@ import {
   Plus,
   RefreshCw,
   Search,
-  SlidersHorizontal,
   Sparkles,
   Terminal,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { api, date, go, statuses } from "./api";
-import type { IssuePage, Label, Repo, Task } from "./api";
+import type { IssuePage, Repo, Task } from "./api";
 import "./style.css";
 
 const links: [string, string, LucideIcon][] = [
