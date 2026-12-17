@@ -4,7 +4,7 @@ import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from dataclasses import asdict
 from unittest.mock import patch
-import rag_pipeline_sequential as rag
+import rag_pipeline as rag
 
 
 class SequentialRAGTests(unittest.TestCase):
@@ -96,8 +96,9 @@ class SequentialRAGTests(unittest.TestCase):
                 rag.retrieve_in_subprocess(self.cfg,question="How?")
 
     def test_public_pipeline_uses_sequential_retrieval(self):
-        import rag_pipeline
-        pipeline = rag_pipeline.RAGPipeline(rag_pipeline.RAGSettings(), generator=lambda **kw: "Use persistence [S1].")
+        import rag_pipeline_sequential as legacy
+        self.assertIs(legacy, rag)
+        pipeline = legacy.RAGPipeline(legacy.RAGSettings(), generator=lambda **kw: "Use persistence [S1].")
         with patch.object(rag, "retrieve_in_subprocess", return_value=self.retrieved) as child:
             answer = pipeline.answer("How?", language="python")
         self.assertEqual(child.call_args.args[0].language, "python")

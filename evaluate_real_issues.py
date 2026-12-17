@@ -22,7 +22,7 @@ from evaluate_retrieval import hit_at_k, mrr_at_k, read_json, save_json
 from github_issues import closing_pr, issue_pages, repository_name
 from issue_solutions import solution_sections
 from issue_text import extract_body
-from rag_pipeline_sequential import RAGSettings, answer_sequential, ask_ollama, positive_int
+from rag_pipeline import RAGSettings, answer_sequential, ask_ollama, positive_int
 
 
 CRITERIA = {

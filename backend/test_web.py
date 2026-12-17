@@ -22,7 +22,7 @@ from qdrant_client import QdrantClient, models
 from . import api, db, jobs, worker
 from issue_solutions import solution_id
 from hybrid_search_docs_v2 import HybridDocumentSearcher
-from rag_pipeline_sequential import ask_ollama
+from rag_pipeline import ask_ollama
 
 
 class ServiceTests(unittest.TestCase):

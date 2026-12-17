@@ -98,7 +98,7 @@ def batch_repository(classifier, session, repository, batch_size, limit=None):
 
 
 def main(argv=None):
-    from rag_pipeline_sequential import fetch_github_issue, positive_int
+    from rag_pipeline import fetch_github_issue, positive_int
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--text")

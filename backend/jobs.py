@@ -159,7 +159,7 @@ def phase_index(task, repo, slot):
 
 
 def phase_analyze(task, repo):
-    from rag_pipeline_sequential import RAGSettings, answer_sequential
+    from rag_pipeline import RAGSettings, answer_sequential
     data = task["input"]
     title, body, url = data["title"], data["body"], ""
     if data["issue_number"]:

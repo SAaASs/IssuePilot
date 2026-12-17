@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 import torch
 
 from issue_classifier import IssueClassifier, batch_repository, issue_text, main
-import rag_pipeline_sequential as rag
+import rag_pipeline as rag
 
 
 class ClassifierTests(unittest.TestCase):
@@ -51,7 +51,7 @@ class ClassifierTests(unittest.TestCase):
     def test_issue_url_cli(self):
         url = "https://github.com/org/repo/issues/1"
         stream = StringIO()
-        with (patch("rag_pipeline_sequential.fetch_github_issue", return_value={"title":"T", "body":"B", "url":url}),
+        with (patch("rag_pipeline.fetch_github_issue", return_value={"title":"T", "body":"B", "url":url}),
               patch("issue_classifier.IssueClassifier") as loader, redirect_stdout(stream)):
             loader.return_value.predict.return_value = {"predicted_label":"bug"}
             main(["--issue-url", url])
