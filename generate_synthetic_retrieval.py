@@ -6,6 +6,9 @@ IssuePilot example (PowerShell):
     python generate_synthetic_retrieval.py --model glm-4.7-flash --count 50
     python generate_synthetic_retrieval.py --model glm-4.7-flash --count 100
 
+For thinking models, this revision sets think=false and num_predict=1200
+by default; pass --think only when the model requires it.
+
 The second run RESUMES the first. No documents or vectors are uploaded/modified.
 
 Outputs in synthetic_eval/:
@@ -211,6 +214,43 @@ def check_ollama(base_url: str, model: str, timeout: int) -> None:
         )
 
 
+def parse_ollama_json_content(content: str) -> dict[str, Any]:
+    """Parse actual JSON or a complete JSON object wrapped in Markdown fences.
+
+    Do not fabricate missing braces/fields: a partial JSON answer must be retried.
+    """
+    raw = content.strip().lstrip("\ufeff").strip()
+    if not raw:
+        raise ValueError("empty response content")
+
+    # Some locally served models ignore the schema and wrap valid JSON in fences.
+    if raw.startswith("```"):
+        raw = re.sub(r"^```(?:json)?[^\n]*\n", "", raw, count=1, flags=re.I)
+        raw = re.sub(r"\s*```\s*$", "", raw)
+        raw = raw.strip()
+
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as original_exc:
+        # Also accept a complete object preceded by an explanation (but no
+        # broken JSON fragments). Check trailing content to avoid accepting
+        # multiple conflicting or incomplete generated objects.
+        opening = raw.find("{")
+        if opening < 0:
+            raise ValueError(f"no JSON object found: {original_exc}") from original_exc
+        try:
+            parsed, offset = json.JSONDecoder().raw_decode(raw[opening:])
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"incomplete/invalid JSON: {exc}") from exc
+        trailing = raw[opening + offset:].strip()
+        if trailing not in ("", "```"):
+            raise ValueError(f"unexpected text after JSON: {trailing[:80]!r}")
+
+    if not isinstance(parsed, dict):
+        raise ValueError("Ollama returned JSON but not a JSON object")
+    return parsed
+
+
 def ollama_json(
     base_url: str,
     model: str,
@@ -220,35 +260,98 @@ def ollama_json(
     timeout: int,
     retries: int,
     temperature: float,
+    think: bool = False,
+    num_predict: int = 1200,
+    json_mode: str = "auto",
 ) -> dict[str, Any]:
-    payload = {
-        "model": model,
-        "stream": False,
-        "format": schema,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-        "options": {"temperature": temperature, "num_predict": 450},
-    }
+    """Try schema-constrained output, then JSON mode if the model breaks it."""
+    if json_mode not in ("auto", "schema", "json"):
+        raise ValueError(f"Unknown JSON mode: {json_mode}")
+
     last: Exception | None = None
     for attempt in range(retries):
+        # GLM and some other models sometimes ignore a JSON schema and emit
+        # fenced JSON. JSON mode can work better on those models.
+        format_choice = "schema" if json_mode == "auto" and attempt == 0 else (
+            "json" if json_mode == "auto" else json_mode
+        )
+        output_format = schema if format_choice == "schema" else "json"
+        format_reminder = (
+            "\n\nIMPORTANT: Output ONE compact, COMPLETE JSON object containing "
+            "EXACTLY these fields and types, without Markdown fences or "
+            "other text. Schema: "
+            + json.dumps(schema, ensure_ascii=False)
+        )
+        payload = {
+            "model": model,
+            "stream": False,
+            "think": think,
+            "format": output_format,
+            "messages": [
+                {"role": "system", "content": system + format_reminder},
+                {"role": "user", "content": user},
+            ],
+            "options": {"temperature": temperature, "num_predict": num_predict},
+        }
         try:
-            resp = requests.post(
-                f"{base_url}/api/chat", json=payload, timeout=(10, timeout)
-            )
+            resp = requests.post(f"{base_url}/api/chat", json=payload, timeout=(10, timeout))
             resp.raise_for_status()
-            content = resp.json().get("message", {}).get("content", "")
-            result = json.loads(content)
-            if not isinstance(result, dict):
-                raise ValueError("Ollama returned non-object JSON")
+            try:
+                data = resp.json()
+            except ValueError as exc:
+                raise ValueError(
+                    f"Non-JSON HTTP response (status={resp.status_code}, "
+                    f"body={resp.text[:250]!r})"
+                ) from exc
+
+            message = data.get("message") or {}
+            content = message.get("content") or ""
+            diagnostics = (
+                f"mode={format_choice}, done_reason={data.get('done_reason')!r}, "
+                f"eval_count={data.get('eval_count')!r}, "
+                f"content_chars={len(content)}, "
+                f"thinking_chars={len(message.get('thinking') or '')}, "
+                f"prefix={content[:200]!r}, suffix={content[-180:]!r}"
+            )
+            if not content.strip():
+                raise ValueError(f"Ollama returned empty message.content ({diagnostics})")
+
+            try:
+                result = parse_ollama_json_content(content)
+            except ValueError as exc:
+                raise ValueError(f"Invalid Ollama output ({diagnostics}): {exc}") from exc
+
+            # A structurally valid object with missing keys is *not* a valid
+            # sample; retry rather than causing a later KeyError or corrupting
+            # the dataset with fabricated answers.
+            required = schema.get("required", [])
+            properties = schema.get("properties", {})
+            missing = [key for key in required if key not in result]
+            invalid_types = []
+            for key, spec in properties.items():
+                if key not in result:
+                    continue
+                typ = spec.get("type")
+                if typ == "string" and not isinstance(result[key], str):
+                    invalid_types.append(key)
+                elif typ == "boolean" and not isinstance(result[key], bool):
+                    invalid_types.append(key)
+            if missing or invalid_types:
+                raise ValueError(
+                    f"Schema mismatch: missing={missing}, "
+                    f"wrong_types={invalid_types} ({diagnostics})"
+                )
             return result
+
         except (requests.RequestException, ValueError) as exc:
             last = exc
             if attempt + 1 < retries:
-                print(f"    Ollama error ({attempt+1}/{retries}): {exc}", flush=True)
+                print(
+                    f"    Ollama error ({attempt + 1}/{retries}): {exc}",
+                    flush=True,
+                )
                 time.sleep(min(2 ** attempt, 8))
-    raise RuntimeError(f"Ollama request failed: {last}")
+    raise RuntimeError(f"Ollama request failed after {retries} attempts: {last}")
 
 
 def validate_generated(obj: dict[str, Any], text: str, existing_queries: set[str]) -> str | None:
@@ -285,6 +388,8 @@ def verify_pair(args: argparse.Namespace, obj: dict[str, Any], passage: str) -> 
     result = ollama_json(
         args.ollama_url, args.model, SYSTEM_VERIFY, user,
         VERIFICATION_SCHEMA, args.timeout, args.retries, 0.0,
+        think=args.think, num_predict=args.num_predict,
+        json_mode=args.json_mode,
     )
     return result.get("supported") is True and result.get("answerable") is True
 
@@ -340,13 +445,19 @@ def main() -> None:
     parser.add_argument("--pool-factor", type=int, default=4)
     parser.add_argument("--timeout", type=int, default=240)
     parser.add_argument("--retries", type=int, default=3)
+    parser.add_argument("--think", action="store_true", default=False,
+                        help="Enable thinking; disabled by default to prevent empty final content")
+    parser.add_argument("--json-mode", choices=("auto", "schema", "json"), default="auto",
+                        help="auto: schema first, then plain JSON on retries")
+    parser.add_argument("--num-predict", type=int, default=1200,
+                        help="Maximum output tokens per Ollama request (default 1200)")
     parser.add_argument("--no-verify", action="store_true", help="Skip second LLM grounding check")
     parser.add_argument("--fresh", action="store_true", help="Clear previous generated outputs in --out")
     args = parser.parse_args()
     args.verify = not args.no_verify
     args.ollama_url = args.ollama_url.rstrip("/")
-    if args.count <= 0 or args.pool_factor <= 0 or args.retries <= 0:
-        parser.error("--count, --pool-factor, and --retries must be positive")
+    if args.count <= 0 or args.pool_factor <= 0 or args.retries <= 0 or args.num_predict <= 0:
+        parser.error("--count, --pool-factor, --retries, and --num-predict must be positive")
 
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -409,6 +520,7 @@ def main() -> None:
 
     styles = ["how-to", "configuration", "troubleshooting", "API usage", "conceptual"]
     tried = 0
+    consecutive_llm_errors = 0
     for doc in pool:
         if len(entries) >= args.count or tried >= max_tries:
             break
@@ -424,6 +536,8 @@ def main() -> None:
             obj = ollama_json(
                 args.ollama_url, args.model, SYSTEM_GENERATE,
                 doc_data, QUESTION_SCHEMA, args.timeout, args.retries, 0.25,
+                think=args.think, num_predict=args.num_predict,
+        json_mode=args.json_mode,
             )
             reason = validate_generated(obj, doc["text"], existing_queries)
             if reason:
@@ -439,10 +553,19 @@ def main() -> None:
                 continue
         except (RuntimeError, KeyError, ValueError) as exc:
             diagnostics["LLM error"] += 1
+            consecutive_llm_errors += 1
             # Network failures are not recorded as permanent source failures.
-            print(f"[{tried}/{max_tries}] LLM error: {exc}")
+            print(f"[{tried}/{max_tries}] LLM error: {exc}", flush=True)
+            if consecutive_llm_errors >= 3:
+                export_files(out, entries, args, diagnostics, scanned, len(candidates))
+                raise RuntimeError(
+                    "Three consecutive Ollama failures: stopping to avoid "
+                    "wasting all candidates. Inspect the detailed error above. "
+                    "Existing dataset.jsonl was preserved."
+                ) from exc
             continue
 
+        consecutive_llm_errors = 0
         question = obj["question"].strip()
         entry = {
             "id": len(entries) + 1,

@@ -5,6 +5,7 @@ Run from the folder containing langchain-docs/:
     python index_langchain_docs.py --reset   # deletes ONLY the documentation collection
 
 On interruption, run again without --reset to resume from the checkpoint.
+Requires mdx_parser.py in the same folder. After --reset, run BM25 backfill.
 This script does not run when imported by another Python module.
 """
 
@@ -19,6 +20,7 @@ import subprocess
 import time
 import uuid
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -28,6 +30,7 @@ import yaml
 from qdrant_client import QdrantClient, models
 from sentence_transformers import SentenceTransformer
 from tqdm.auto import tqdm
+from mdx_parser import MdxParser
 
 
 BASE = Path(__file__).resolve().parent
@@ -44,6 +47,9 @@ ENCODE_BATCH_SIZE = 8
 UPLOAD_BATCH_SIZE = 48
 CHECKPOINT = BASE / ".langchain_docs_index_checkpoint.json"
 SKIPPED_LOG = BASE / "langchain_docs_skipped.json"
+MDX_REPORT = BASE / "langchain_docs_mdx_parse_report.json"
+INDEX_SNIPPETS_SEPARATELY = False  # Inline imported code into original pages; avoid duplicate code-only hits.
+PARSER_VERSION = "mdx_v2_language_branches_inlined_snippets"
 
 logger = logging.getLogger("index_docs")
 
@@ -79,110 +85,6 @@ def read_frontmatter(raw: str) -> tuple[str, dict]:
     return raw[frontmatter.end():], meta
 
 
-def strip_mdx_scaffolding(raw: str) -> str:
-    """Conservative cleaning: preserve code and natural-language content.
-
-    This intentionally does not pretend to fully render dynamic JSX/MDX components.
-    Files in src/snippets are indexed separately.
-    """
-    output = []
-    in_fence = False
-    fence_char = ""
-    fence_length = 0
-    in_html_comment = False
-    in_mdx_comment = False
-
-    for original in raw.splitlines():
-        stripped = original.strip()
-        match = re.match(r"^(`{3,}|~{3,})", stripped)
-        if match:
-            marker = match.group(1)
-            if not in_fence:
-                in_fence, fence_char, fence_length = True, marker[0], len(marker)
-            elif marker[0] == fence_char and len(marker) >= fence_length:
-                in_fence = False
-            output.append(original)
-            continue
-
-        if in_fence:
-            output.append(original)
-            continue
-
-        # Discard standalone HTML and MDX comment blocks, not code samples.
-        if in_html_comment:
-            if "-->" in stripped:
-                in_html_comment = False
-            continue
-        if in_mdx_comment:
-            if "*/}" in stripped:
-                in_mdx_comment = False
-            continue
-        if stripped.startswith("<!--"):
-            if "-->" not in stripped:
-                in_html_comment = True
-            continue
-        if stripped.startswith("{/*"):
-            if "*/}" not in stripped:
-                in_mdx_comment = True
-            continue
-
-        # Import/export statements usually refer to UI components, not documentation prose.
-        if re.match(r"^(?:import|export)\s", stripped):
-            continue
-
-        # Strip UI markup while retaining text enclosed inside components.
-        # Avoid touching lowercase code-like HTML and inline code fragments.
-        line = re.sub(r"</?[A-Z][\w.:-]*(?:\s[^<>]*?)?\s*/?>", "", original)
-        line = re.sub(r"\{\/\*.*?\*\/\}", "", line)
-
-        # Remove lone closing/opening JSX fragments if possible; preserve prose otherwise.
-        if not line.strip():
-            continue
-        output.append(line)
-
-    return re.sub(r"\n{4,}", "\n\n\n", "\n".join(output)).strip()
-
-
-def split_sections(markdown: str) -> list[tuple[str, str]]:
-    """A heading belongs only to the content after it; heading-like code is ignored."""
-    sections: list[tuple[str, str]] = []
-    headings: dict[int, str] = {}
-    lines: list[str] = []
-    in_fence = False
-    fence_char = ""
-    fence_length = 0
-
-    def flush():
-        content = "\n".join(lines).strip()
-        if content:
-            sections.append((" > ".join(headings[k] for k in sorted(headings)), content))
-        lines.clear()
-
-    for line in markdown.splitlines():
-        stripped = line.strip()
-        fence = re.match(r"^(`{3,}|~{3,})", stripped)
-        if fence:
-            marker = fence.group(1)
-            if not in_fence:
-                in_fence, fence_char, fence_length = True, marker[0], len(marker)
-            elif marker[0] == fence_char and len(marker) >= fence_length:
-                in_fence = False
-            lines.append(line)
-            continue
-
-        match = re.match(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$", line)
-        if match and not in_fence:
-            flush()
-            level = len(match.group(1))
-            headings = {key: val for key, val in headings.items() if key < level}
-            headings[level] = match.group(2).strip()
-        else:
-            lines.append(line)
-
-    flush()
-    return sections
-
-
 def paragraph_blocks(text: str) -> list[str]:
     """Split at blank lines outside fenced code blocks; keep fences intact."""
     blocks = []
@@ -215,7 +117,12 @@ def paragraph_blocks(text: str) -> list[str]:
 
 
 def split_oversized_block(block: str, budget: int, tokenizer) -> list[str]:
-    """Split extreme paragraphs; when possible keep each code fragment fenced."""
+    """Split large fenced examples at LINE boundaries, keeping valid fences.
+
+    Only an individual overlong source line falls back to token splitting.
+    The original v1 implementation split long code directly at arbitrary token
+    boundaries, corrupting Python indentation and sometimes identifiers.
+    """
     lines = block.splitlines()
     opener = re.match(r"^\s*(`{3,}|~{3,})(.*)$", lines[0]) if lines else None
     closing = (
@@ -225,18 +132,45 @@ def split_oversized_block(block: str, budget: int, tokenizer) -> list[str]:
     )
     if closing:
         first, last = lines[0], lines[-1]
-        inner = "\n".join(lines[1:-1])
-        overhead = token_len(tokenizer, first + "\n" + last) + 3
+        overhead = token_len(tokenizer, first + "\n" + last) + 4
         inner_budget = budget - overhead
         if inner_budget > 40:
-            ids = token_ids(tokenizer, inner)
-            step = max(1, inner_budget - min(OVERLAP_TOKENS, inner_budget // 4))
-            return [
-                first + "\n" + decode_tokens(tokenizer, ids[i:i + inner_budget]) + "\n" + last
-                for i in range(0, len(ids), step)
-                if ids[i:i + inner_budget]
-            ]
+            inner_lines = lines[1:-1]
+            result = []
+            current: list[str] = []
 
+            def emit():
+                if current:
+                    result.append(first + "\n" + "\n".join(current) + "\n" + last)
+
+            for line in inner_lines:
+                if token_len(tokenizer, line) > inner_budget:
+                    # Extreme single lines cannot be split without breaking code;
+                    # preserve as much as possible and keep the surrounding fence.
+                    if current:
+                        emit()
+                        current = []
+                    ids = token_ids(tokenizer, line)
+                    for pos in range(0, len(ids), inner_budget):
+                        result.append(first + "\n" + decode_tokens(tokenizer, ids[pos:pos + inner_budget]) + "\n" + last)
+                    continue
+
+                tentative = current + [line]
+                if current and token_len(tokenizer, "\n".join(tentative)) > inner_budget:
+                    emit()
+                    # A small line-level overlap preserves local context without
+                    # cutting through Python, shell or JS syntax.
+                    overlap = current[-2:]
+                    current = overlap + [line]
+                    while overlap and token_len(tokenizer, "\n".join(current)) > inner_budget:
+                        overlap = overlap[1:]
+                        current = overlap + [line]
+                else:
+                    current = tentative
+            emit()
+            return result
+
+    # Ordinary prose paragraphs: token overlap is safe here.
     ids = token_ids(tokenizer, block)
     overlap = min(OVERLAP_TOKENS, budget // 4)
     step = max(1, budget - overlap)
@@ -299,73 +233,118 @@ def repo_revision() -> str:
         return "main"
 
 
-def build_chunks(tokenizer) -> tuple[list[dict], list[dict]]:
+def source_product(relative: str) -> str:
+    parts = relative.split("/")
+    if relative.startswith("src/langsmith/"):
+        return "langsmith"
+    if relative.startswith("src/oss/langchain/"):
+        return "langchain"
+    if relative.startswith("src/oss/langgraph/"):
+        return "langgraph"
+    if relative.startswith("src/oss/deepagents/"):
+        return "deepagents"
+    if relative.startswith("src/oss/python/") or relative.startswith("src/oss/javascript/"):
+        return "langchain"
+    return "other"
+
+
+def build_chunks(tokenizer, snapshot_published_at=None) -> tuple[list[dict], list[dict]]:
     paths = sorted(
         p for p in DOCS_ROOT.rglob("*")
         if p.is_file() and p.suffix.lower() in {".md", ".mdx"}
         and not any(x in {"node_modules", ".next", "build"} for x in p.parts)
+        and (INDEX_SNIPPETS_SEPARATELY or not p.relative_to(DOCS_ROOT).parts[0] == "snippets")
     )
-    print(f"Found {len(paths)} MD/MDX files in {DOCS_ROOT}")
+    print(f"Found {len(paths)} primary MD/MDX files in {DOCS_ROOT}")
     if not paths:
         raise RuntimeError("No documentation found. Check DOCS_ROOT.")
 
     rev = repo_revision()
+    available_ts = None
+    if rev != "main":
+        git = ["git", "-C", str(DOCS_REPO)]
+        if not subprocess.check_output(git + ["status", "--porcelain", "--untracked-files=all"]).strip():
+            # A commit timestamp alone is not evidence that the revision was public.
+            available_ts = int(time.time())
+            if snapshot_published_at is not None:
+                date = datetime.fromisoformat(snapshot_published_at)
+                committed = int(subprocess.check_output(git + ["show", "-s", "--format=%ct", rev]))
+                if date.tzinfo is None or not committed <= date.timestamp() <= time.time():
+                    raise ValueError("Expected a verified publication time with timezone, between commit time and now")
+                available_ts = date.timestamp()
+    if snapshot_published_at is not None and available_ts is None:
+        raise ValueError("Dating a historical revision requires a clean Git checkout")
     chunks = []
     skipped = []
-    for path in tqdm(paths, desc="Read and chunk"):
+    parse_warnings = []
+    parser = MdxParser(DOCS_REPO)
+    total_embeds = 0
+    for path in tqdm(paths, desc="Read/expand MDX and chunk"):
         relative = path.relative_to(DOCS_REPO).as_posix()
         try:
             raw = path.read_text(encoding="utf-8-sig")
-            text, metadata = read_frontmatter(raw)
-            text = strip_mdx_scaffolding(text)
+            _, metadata = read_frontmatter(raw)
             title = str(metadata.get("title") or path.stem)
-            if not text.strip():
-                skipped.append({"file": relative, "reason": "empty after cleaning"})
+            sections = parser.parse(relative)
+            if parser.stats.unresolved_snippets:
+                parse_warnings.append({"file": relative, "missing_snippets": sorted(parser.stats.unresolved_snippets)})
+            total_embeds += len(parser.stats.inlined_snippets)
+            if not sections:
+                skipped.append({"file": relative, "reason": "no usable content after expanding MDX"})
                 continue
 
             source_url = (
                 "https://github.com/langchain-ai/docs/blob/"
                 + rev + "/" + quote(relative, safe="/")
             )
-            part_number = 0
-            for section, content in split_sections(text):
-                for chunk_text in chunk_section(title, section, content, tokenizer):
-                    # Do not index very short isolated labels / navigation fragments.
+            # Assign IDs independently for each language, so rebuilding produces
+            # stable IDs and avoids mixing Python and JavaScript examples.
+            part_counter: dict[str, int] = {}
+            for parsed in sections:
+                for chunk_text in chunk_section(title, parsed.heading, parsed.text, tokenizer):
                     if token_len(tokenizer, chunk_text) < 24:
                         continue
+                    language = parsed.language
+                    number = part_counter.get(language, 0)
+                    part_counter[language] = number + 1
                     point_id = str(uuid.uuid5(
                         uuid.NAMESPACE_URL,
-                        f"issuepilot:{relative}:{part_number}"
+                        f"issuepilot:{PARSER_VERSION}:{relative}:{language}:{number}"
                     ))
                     chunks.append({
                         "id": point_id,
                         "text": chunk_text,
                         "title": title,
-                        "section": section,
+                        "section": parsed.heading,
                         "source": relative,
                         "source_url": source_url,
-                        "product": (
-                            relative.split("/")[2]
-                            if relative.startswith("src/oss/") and len(relative.split("/")) > 2
-                            else (relative.split("/")[1] if "/" in relative else "root")
-                        ),
+                        "product": source_product(relative),
+                        "language": language,
                         "type": "snippet" if relative.startswith("src/snippets/") else "documentation",
                         "version": rev,
+                        "available_ts": available_ts,
+                        "parser_version": PARSER_VERSION,
                     })
-                    part_number += 1
         except Exception as exc:
-            # A corrupted file should not silently abort the entire run; report it.
             logger.warning("Skipping %s: %s", relative, exc)
             skipped.append({"file": relative, "reason": f"{type(exc).__name__}: {exc}"})
 
     SKIPPED_LOG.write_text(json.dumps(skipped, ensure_ascii=False, indent=2), encoding="utf-8")
+    MDX_REPORT.write_text(json.dumps({
+        "parser_version": PARSER_VERSION,
+        "expanded_snippets_count": total_embeds,
+        "unresolved": parse_warnings,
+        "skipped": skipped,
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
     if not chunks:
         raise RuntimeError("No chunks built. Check parser and input files.")
-    if skipped:
-        print(f"WARNING: {len(skipped)} files skipped. Inspect {SKIPPED_LOG.name}")
+    if skipped or parse_warnings:
+        print(f"WARNING: skipped pages={len(skipped)}, unresolved snippets on pages={len(parse_warnings)}")
+        print("Inspect", MDX_REPORT.name)
 
     counts = Counter(x["source"] for x in chunks)
-    print(f"Chunks: {len(chunks)} | files with chunks: {len(counts)}")
+    langs = Counter(x["language"] for x in chunks)
+    print(f"Chunks: {len(chunks)} | files with chunks: {len(counts)} | languages: {dict(langs)}")
     longest = max(token_len(tokenizer, x["text"]) + 2 for x in chunks)
     print(f"Longest embedding text (tokens): {longest} / {MODEL_MAX_TOKENS}")
     assert longest <= SAFE_MAX_TOKENS
@@ -374,10 +353,11 @@ def build_chunks(tokenizer) -> tuple[list[dict], list[dict]]:
 
 def fingerprint(chunks: list[dict]) -> str:
     h = hashlib.sha256()
-    h.update(f"{MODEL_NAME}|{MODEL_MAX_TOKENS}|{TARGET_CHUNK_TOKENS}|{COLLECTION}".encode())
+    h.update(f"{PARSER_VERSION}|{MODEL_NAME}|{MODEL_MAX_TOKENS}|{TARGET_CHUNK_TOKENS}|{COLLECTION}".encode())
     for item in chunks:
         h.update(item["id"].encode())
         h.update(item["text"].encode("utf-8"))
+        h.update(item["language"].encode("utf-8"))
         h.update(item["source_url"].encode("utf-8"))
     return h.hexdigest()
 
@@ -503,16 +483,41 @@ def smoke_test(client: QdrantClient, model: SentenceTransformer) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--reset", action="store_true", help="Recreate ONLY 'documentation' collection")
+    parser.add_argument("--date-existing", action="store_true",
+                        help="Set historical timestamps on matching existing chunks from a clean Git snapshot")
+    parser.add_argument("--snapshot-published-at", help="Verified public availability of the checked-out revision (ISO 8601)")
+    parser.add_argument("--reset", action="store_true", help="Delete and rebuild ONLY the 'documentation' collection. Requires BM25 backfill after.")
     parser.add_argument("--dry-run", action="store_true", help="Build and inspect chunks without uploading")
     args = parser.parse_args()
     if not DOCS_ROOT.is_dir():
         raise FileNotFoundError(f"Missing documentation directory: {DOCS_ROOT}")
 
+    if args.date_existing:
+        if args.reset or args.dry_run:
+            parser.error("--date-existing is a separate metadata-only operation")
+        if not args.snapshot_published_at:
+            parser.error("--date-existing requires --snapshot-published-at")
+        from transformers import AutoTokenizer
+        chunks, _ = build_chunks(AutoTokenizer.from_pretrained(MODEL_NAME), args.snapshot_published_at)
+        client = QdrantClient(url=QDRANT_URL, timeout=120)
+        updated = 0
+        try:
+            for offset in range(0, len(chunks), UPLOAD_BATCH_SIZE):
+                by_id = {c["id"]: c for c in chunks[offset:offset + UPLOAD_BATCH_SIZE]}
+                rows = client.retrieve(COLLECTION, ids=list(by_id), with_payload=True, with_vectors=False)
+                matched = [r.id for r in rows if all(r.payload.get(k) == by_id[str(r.id)][k]
+                           for k in ("version", "text", "source_url", "title", "section", "source"))]
+                if matched:
+                    client.set_payload(COLLECTION, {"available_ts": chunks[0]["available_ts"]}, matched, wait=True)
+                    updated += len(matched)
+        finally:
+            client.close()
+        print(f"Dated {updated} verified existing documentation chunks")
+        return
     print("CUDA:", torch.cuda.is_available())
     model = SentenceTransformer(MODEL_NAME, device="cuda:0" if torch.cuda.is_available() else "cpu")
     model.max_seq_length = MODEL_MAX_TOKENS
-    chunks, skipped = build_chunks(model.tokenizer)
+    chunks, skipped = build_chunks(model.tokenizer, args.snapshot_published_at)
     print("\nSample chunk:\n", chunks[0]["text"][:1200])
     if args.dry_run:
         print("Dry run complete: nothing uploaded")
@@ -528,6 +533,9 @@ def main() -> None:
     if dimension != 1024:
         raise RuntimeError(f"Expected 1024-dimensional BGE-M3, got {dimension}")
 
+    if args.reset:
+        print("IMPORTANT: --reset will remove dense AND sparse BM25 vectors from documentation.")
+        print("After indexing, run: python add_bm25_to_qdrant.py --rebuild")
     ensure_collection(client, args.reset, dimension)
     digest = fingerprint(chunks)
     start = resume_start(client, chunks, digest)
@@ -542,7 +550,8 @@ def main() -> None:
             "If this collection was previously indexed, run again with --reset."
         )
     smoke_test(client, model)
-    print("\nDone. Retrieval searches do NOT need to rerun this script.")
+    print("\nDone. Run python add_bm25_to_qdrant.py --rebuild to restore BM25 after --reset.")
+    print("Retrieval searches do NOT need to rerun this script.")
 
 
 if __name__ == "__main__":

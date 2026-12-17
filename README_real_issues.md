@@ -17,7 +17,7 @@
 Повторный импорт через `index_github_issues.py` добавляет даты версий Issues, PR и комментариев. Фрагменты без подтверждённой даты пропускаются. Для имеющейся документации в чистом checkout соответствующей ревизии можно проставить известное время публичной доступности снимка:
 
 ```powershell
-.\.venv\Scripts\python index_langchain_docs_v2.py --date-existing --snapshot-published-at $verifiedPublicationTime
+.\.venv\Scripts\python index_langchain_docs.py --date-existing --snapshot-published-at $verifiedPublicationTime
 ```
 
 Задайте `$verifiedPublicationTime` подтверждённой датой публикации именно этой ревизии в ISO 8601 с часовым поясом. Команда сверяет текст и метаданные каждого фрагмента перед обновлением payload. Для новой чистой ревизии без указанной даты используется время наблюдения при индексации. Пустой исторический контекст учитывается в отчёте.

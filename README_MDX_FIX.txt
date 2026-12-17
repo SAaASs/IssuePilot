@@ -2,7 +2,7 @@ IssuePilot — MDX parser v2 (LangChain docs)
 
 FILES (place in the same directory as langchain-docs/):
   mdx_parser.py                    Pure Python parser, imported snippets, language branches.
-  index_langchain_docs_v2.py       Full replacement dense indexer; uses mdx_parser.py.
+  index_langchain_docs.py       Full replacement dense indexer; uses mdx_parser.py.
   hybrid_search_docs_v2.py         Drop-in update with explicit language/product metadata.
   test_mdx_parser.py              Offline unittest tests; no models or Qdrant needed.
 
@@ -12,13 +12,13 @@ STEP 1 — TEST WITHOUT MODIFYING QDRANT
   python mdx_parser.py --repo langchain-docs --file src/oss/langgraph/graph-api.mdx --language python
 
 STEP 2 — PREVIEW CHUNKS (loads BGE-M3, no Qdrant writes)
-  python index_langchain_docs_v2.py --dry-run
+  python index_langchain_docs.py --dry-run
 
 STEP 3 — REBUILD DOCUMENTATION COLLECTION (DESTRUCTIVE TO 'documentation' ONLY)
   BACK UP OR SNAPSHOT THE EXISTING COLLECTION IF YOU NEED TO PRESERVE IT.
-  python index_langchain_docs_v2.py --reset
+  python index_langchain_docs.py --reset
   # If interrupted, resume WITHOUT --reset:
-  python index_langchain_docs_v2.py
+  python index_langchain_docs.py
 
 STEP 4 — REBUILD BM25 AFTER DENSE INDEXING
   python add_bm25_to_qdrant.py --rebuild
@@ -27,7 +27,7 @@ STEP 5 — SEARCH AND EVALUATE
   # Copy bundled hybrid_search_docs_v2.py over your existing file.
   python hybrid_search_docs_v2.py "How can I add short-term memory to a LangChain agent?" --language python
   # Old synthetic dataset point IDs refer to the old index: regenerate before ChunkHit.
-  python generate_synthetic_retrieval_v3.py --model glm-4.7-flash --count 20 --out synthetic_eval_mdx_v2
+  python generate_synthetic_retrieval.py --model glm-4.7-flash --count 20 --out synthetic_eval_mdx_v2
   # evaluate_synthetic_retrieval.py defaults to --out synthetic_eval; override if supported.
 
 PARSER LIMITATIONS

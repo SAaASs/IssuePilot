@@ -90,7 +90,7 @@ def document_blobs(session, base, revision):
 
 def index_docs(session, base, repo, branch, collection, client, dense, bm25):
     from index_github_issues import stored_points, upload
-    from index_langchain_docs_v2 import chunk_section, read_frontmatter, UPLOAD_BATCH_SIZE
+    from index_langchain_docs import chunk_section, read_frontmatter, UPLOAD_BATCH_SIZE
     revision = api_json(session,base+"/commits/"+quote(branch,safe=""))["sha"]
     existing = stored_points(client,collection,repo,dense.get_sentence_embedding_dimension())
     batch = []
@@ -124,7 +124,7 @@ def phase_index(task, repo, slot):
     from qdrant_client import QdrantClient
     from sentence_transformers import SentenceTransformer
     from index_github_issues import COLLECTIONS, SOLUTIONS, DENSE_MODEL, SPARSE_MODEL, sync
-    from index_langchain_docs_v2 import MODEL_MAX_TOKENS
+    from index_langchain_docs import MODEL_MAX_TOKENS
     session, base, info = public_session(repo["name"])
     names = db.collections(repo["id"],slot)
     client = QdrantClient(url=os.getenv("QDRANT_URL","http://localhost:6333"),timeout=120)

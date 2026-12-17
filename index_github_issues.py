@@ -45,7 +45,7 @@ def stored_points(client, collection, repository, dimension):
 
 
 def issue_chunks(session, repository, issue, tokenizer, include_solutions=False):
-    from index_langchain_docs_v2 import chunk_section
+    from index_langchain_docs import chunk_section
 
     pr = closing_pr(session, issue)
     status = "resolved" if pr else "unconfirmed"
@@ -76,7 +76,7 @@ def issue_chunks(session, repository, issue, tokenizer, include_solutions=False)
 
 def upload(client, collection, batch, dense, bm25):
     from qdrant_client import models
-    from index_langchain_docs_v2 import ENCODE_BATCH_SIZE
+    from index_langchain_docs import ENCODE_BATCH_SIZE
 
     texts = [payload["text"] for _, payload in batch]
     vectors = dense.encode(texts, normalize_embeddings=True, batch_size=ENCODE_BATCH_SIZE)
@@ -89,7 +89,7 @@ def upload(client, collection, batch, dense, bm25):
 
 
 def sync(session, repository, client, dense, bm25, *, include_solutions=True, destinations=None, on_issue=None):
-    from index_langchain_docs_v2 import UPLOAD_BATCH_SIZE
+    from index_langchain_docs import UPLOAD_BATCH_SIZE
 
     existing = None
     destinations = destinations or {}
@@ -145,7 +145,7 @@ def main():
     from filelock import FileLock
     from qdrant_client import QdrantClient
     from sentence_transformers import SentenceTransformer
-    from index_langchain_docs_v2 import MODEL_MAX_TOKENS
+    from index_langchain_docs import MODEL_MAX_TOKENS
 
     dense = SentenceTransformer(DENSE_MODEL)
     dense.max_seq_length = MODEL_MAX_TOKENS
