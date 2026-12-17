@@ -1,0 +1,82 @@
+[
+  {
+    "id": 1,
+    "query": "How do I add persistent memory to a LangChain agent using PostgreSQL?"
+  },
+  {
+    "id": 2,
+    "query": "How can I stream LLM responses token by token in LangChain?"
+  },
+  {
+    "id": 3,
+    "query": "How do I implement a RAG pipeline with LangChain and a vector database?"
+  },
+  {
+    "id": 4,
+    "query": "How can I add custom tools to a LangChain agent?"
+  },
+  {
+    "id": 5,
+    "query": "How do I handle tool execution errors in LangGraph?"
+  },
+  {
+    "id": 6,
+    "query": "How can I use structured output with Pydantic models in LangChain?"
+  },
+  {
+    "id": 7,
+    "query": "How do I implement human-in-the-loop approval before an agent executes a tool?"
+  },
+  {
+    "id": 8,
+    "query": "How can I maintain separate conversation histories for multiple users?"
+  },
+  {
+    "id": 9,
+    "query": "How do I connect LangChain to a local Ollama model?"
+  },
+  {
+    "id": 10,
+    "query": "How can I implement semantic search using FAISS in LangChain?"
+  },
+  {
+    "id": 11,
+    "query": "How do I split large PDF documents into chunks while preserving metadata?"
+  },
+  {
+    "id": 12,
+    "query": "How can I add conditional routing between nodes in a LangGraph workflow?"
+  },
+  {
+    "id": 13,
+    "query": "How do I retry failed LLM API requests with exponential backoff?"
+  },
+  {
+    "id": 14,
+    "query": "How can I reduce token usage when processing long conversations?"
+  },
+  {
+    "id": 15,
+    "query": "How do I implement hybrid search combining BM25 and vector similarity?"
+  },
+  {
+    "id": 16,
+    "query": "How can I evaluate a RAG pipeline using LangSmith?"
+  },
+  {
+    "id": 17,
+    "query": "How do I create a multi-agent system with LangGraph?"
+  },
+  {
+    "id": 18,
+    "query": "How can I checkpoint and resume an interrupted LangGraph execution?"
+  },
+  {
+    "id": 19,
+    "query": "How do I retrieve relevant documents while filtering by metadata?"
+  },
+  {
+    "id": 20,
+    "query": "How can I limit the number of tool calls an agent makes during execution?"
+  }
+]
